@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>端口监控</title>
+  <!-- 内联 SVG favicon：雷达/信号波纹，与端口监控主题一致，无额外请求 -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233b82f6'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23fff'/%3E%3Cpath d='M18 46 A 22 22 0 0 1 14 32' stroke='%23bfdbfe' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3Cpath d='M46 46 A 22 22 0 0 0 50 32' stroke='%23bfdbfe' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3Cpath d='M11 53 A 30 30 0 0 1 6 32' stroke='%2360a5fa' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3Cpath d='M53 53 A 30 30 0 0 0 58 32' stroke='%2360a5fa' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css?v=2">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <svg class="logo" width="26" height="26" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="#3b82f6"/><circle cx="32" cy="32" r="6" fill="#fff"/><path d="M18 46 A 22 22 0 0 1 14 32" stroke="#bfdbfe" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M46 46 A 22 22 0 0 0 50 32" stroke="#bfdbfe" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M11 53 A 30 30 0 0 1 6 32" stroke="#60a5fa" stroke-width="4" fill="none" stroke-linecap="round"/><path d="M53 53 A 30 30 0 0 0 58 32" stroke="#60a5fa" stroke-width="4" fill="none" stroke-linecap="round"/></svg>
+      <h1>端口监控</h1>
+      <span class="subtitle">IP:PORT 可达性检测 · 飞书告警</span>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-feishu" class="btn btn-ghost" title="配置飞书机器人">🔔 飞书配置</button>
+      <button id="btn-add" class="btn btn-primary">＋ 新增监听</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="stats-row">
+      <div class="stat"><span class="stat-num" id="stat-total">0</span><span class="stat-label">监听项</span></div>
+      <div class="stat ok"><span class="stat-num" id="stat-up">0</span><span class="stat-label">正常</span></div>
+      <div class="stat bad"><span class="stat-num" id="stat-down">0</span><span class="stat-label">异常</span></div>
+      <div class="stat"><span class="stat-num" id="stat-paused">0</span><span class="stat-label">已暂停</span></div>
+    </div>
+
+    <div class="card">
+      <table class="items-table">
+        <thead>
+          <tr>
+            <th>别名</th>
+            <th>目标</th>
+            <th>间隔</th>
+            <th>状态</th>
+            <th>延迟</th>
+            <th>最近检测</th>
+            <th>连续失败</th>
+            <th class="col-actions">操作</th>
+          </tr>
+        </thead>
+        <tbody id="items-tbody">
+          <tr><td colspan="8" class="empty">加载中…</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="hint">异常判定：探测失败立即标记 DOWN 并推送飞书；恢复时推送恢复通知。首次添加的监听项第一次探测即建立基线（若失败同样告警）。</p>
+  </main>
+
+  <!-- 新增/编辑监听项 -->
+  <div class="modal-mask" id="modal-item" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="item-modal-title">新增监听</h3>
+        <button class="modal-close" data-close="modal-item">×</button>
+      </div>
+      <form id="item-form">
+        <input type="hidden" id="f-id">
+        <div class="form-row">
+          <label>别名 <span class="req">*</span></label>
+          <input id="f-name" type="text" maxlength="64" placeholder="如：生产库 MySQL" required>
+        </div>
+        <div class="form-row two">
+          <div>
+            <label>IP / 域名 <span class="req">*</span></label>
+            <input id="f-host" type="text" maxlength="253" placeholder="如 192.168.2.87 或 db.example.com" required>
+          </div>
+          <div>
+            <label>端口 <span class="req">*</span></label>
+            <input id="f-port" type="number" min="1" max="65535" placeholder="3306" required>
+          </div>
+        </div>
+        <div class="form-row">
+          <label>监听间隔（秒）<span class="req">*</span></label>
+          <input id="f-interval" type="number" min="5" max="86400" value="30" required>
+          <span class="field-hint">最小 5 秒</span>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" data-close="modal-item">取消</button>
+          <button type="submit" class="btn btn-primary" id="item-submit">保存</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 飞书配置 -->
+  <div class="modal-mask" id="modal-feishu" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h3>飞书机器人配置</h3>
+        <button class="modal-close" data-close="modal-feishu">×</button>
+      </div>
+      <form id="feishu-form">
+        <div class="form-row">
+          <label>Webhook URL</label>
+          <input id="fs-url" type="text" placeholder="https://open.feishu.cn/open-apis/bot/v2/hook/xxxx">
+        </div>
+        <div class="form-row">
+          <label>加签 Secret</label>
+          <input id="fs-secret" type="text" autocomplete="off" placeholder="机器人开启签名校验时填写">
+          <span class="field-hint">已配置时上方显示打码回显（如 5k****3f）；留空保持不变，输入新值覆盖</span>
+          <label class="checkline" id="fs-clear-row" hidden>
+            <input type="checkbox" id="fs-clear"> 清除已保存的 Secret（移除加签）
+          </label>
+        </div>
+        <div class="modal-foot split">
+          <button type="button" class="btn btn-ghost" id="fs-test">发送测试消息</button>
+          <div class="foot-right">
+            <button type="button" class="btn btn-ghost" data-close="modal-feishu">取消</button>
+            <button type="submit" class="btn btn-primary">保存</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+  <script src="/static/app.js?v=2"></script>
+</body>
+</html>

@@ -1,0 +1,19 @@
+services:
+  port-monitor:
+    build: .
+    image: port-monitor:latest
+    container_name: port-monitor
+    restart: unless-stopped
+    ports:
+      # 宿主机端口在项目根目录 .env 中通过 PORT_MONITOR_PORT 自定义；容器内部固定 8850
+      - "${PORT_MONITOR_PORT:-8850}:8850"
+    environment:
+      # 以下两项仅作为首次启动的初始值；之后在 WebUI「飞书配置」里修改，
+      # 修改结果持久化在 ./data/port-monitor.db，优先于环境变量。
+      # 真实值配置在项目根目录 .env（已加入 .gitignore，不提交）
+      - FEISHU_WEBHOOK_URL=${FEISHU_WEBHOOK_URL:-}
+      - FEISHU_WEBHOOK_SECRET=${FEISHU_WEBHOOK_SECRET:-}
+      - PORT_MONITOR_PROBE_TIMEOUT=5
+      - TZ=Asia/Shanghai
+    volumes:
+      - ./data:/srv/data
