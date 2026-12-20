@@ -105,6 +105,75 @@ def test_probe_state_machine_down_then_up():
     db.delete_item(item["id"])
 
 
+def test_alert_threshold_gating():
+    """连续失败达到阈值前状态为 down 但不算已告警；恢复不发恢复通知。"""
+    item = _mkitem(name="gate", port=1)
+    db.update_item(item["id"], {"alert_threshold": 3})
+
+    for expected in (1, 2):
+        asyncio.run(monitor.probe_once(item["id"]))
+        it = db.get_item(item["id"])
+        assert it["fail_count"] == expected and it["status"] == "down"
+
+    async def _run_recover(item_id):
+        server = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+        port = server.sockets[0].getsockname()[1]
+        try:
+            db.update_item(item_id, {"port": port})
+            await monitor.probe_once(item_id)
+            return db.get_item(item_id)
+        finally:
+            server.close()
+            await server.wait_closed()
+
+    # 阈值内恢复：状态回到 up，fail_count 清零
+    it = asyncio.run(_run_recover(item["id"]))
+    assert it["status"] == "up" and it["fail_count"] == 0
+    db.delete_item(item["id"])
+
+
+def test_timeout_backoff_growth_and_reset():
+    """连续超时失败时退避逐次加大，成功后清零；非超时错误不触发退避。
+
+    用 mock 探测函数模拟超时/成功，不依赖真实网络。
+    """
+    from unittest import mock
+
+    item = _mkitem(name="backoff", port=1)
+    db.update_item(item["id"], {"alert_threshold": 99})  # 不触发告警推送路径
+
+    # 非超时错误（连接拒绝）不应产生退避
+    asyncio.run(monitor.probe_once(item["id"]))
+    assert db.get_item(item["id"])["timeout_backoff"] == 0
+
+    async def _timeout_probe(host, port, timeout):
+        await asyncio.sleep(0)
+        return False, None, f"连接超时(>{timeout:g}s)"
+
+    with mock.patch.object(prober, "probe_tcp", _timeout_probe):
+        seq = []
+        for _ in range(4):
+            asyncio.run(monitor.probe_once(item["id"]))
+            seq.append(db.get_item(item["id"])["timeout_backoff"])
+    # 首轮超时按基础超时探测（退避 0），之后每轮递增 STEP（默认 2s）
+    assert seq == [0.0, 2.0, 4.0, 6.0], seq
+
+    async def _ok_probe(host, port, timeout):
+        return True, 12.0, None  # 延迟远小于基础超时：视为快速恢复，退避清零
+
+    with mock.patch.object(prober, "probe_tcp", _ok_probe):
+        asyncio.run(monitor.probe_once(item["id"]))
+    it = db.get_item(item["id"])
+    assert it["status"] == "up" and it["timeout_backoff"] == 0
+    db.delete_item(item["id"])
+
+
+def test_timeout_error_detector():
+    assert prober.is_timeout_error("连接超时(>5s)") is True
+    assert prober.is_timeout_error("ConnectionRefusedError: [Errno 111]") is False
+    assert prober.is_timeout_error(None) is False
+
+
 def test_feishu_settings_roundtrip():
     db.set_feishu("https://example.com/hook", "sec")
     assert db.get_feishu() == ("https://example.com/hook", "sec")
@@ -114,6 +183,6 @@ def test_feishu_settings_roundtrip():
 def test_mask_secret():
     assert db.mask_secret("") == ""
     assert db.mask_secret("short1") == "****"        # ≤8 字符整体遮蔽
-    assert db.mask_secret("YourSecretYourSecret") == "5k****3f"  # 前2+****+后2
+    assert db.mask_secret("YourSecretYourSecret") == "Yo****et"  # 前2+****+后2
     # 打码结果不应包含原文中段
-    assert "ICrmPoS" not in db.mask_secret("YourSecretYourSecret")
+    assert "urSecretYourSecre" not in db.mask_secret("YourSecretYourSecret")

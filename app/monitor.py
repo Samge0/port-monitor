@@ -65,9 +65,18 @@ async def _tick() -> None:
 
 async def _probe_item(item: Dict) -> None:
     item_id = item["id"]
-    ok, latency_ms, error = await prober.probe_tcp(
-        item["host"], item["port"], config.PROBE_TIMEOUT_SECONDS
-    )
+    # 超时退避：若上次错误是超时类型，则本次在基础超时上加大一定量，
+    # 避免临界超时的服务（实际耗时略高于基础超时）被反复误判
+    backoff = item["timeout_backoff"]
+    if prober.is_timeout_error(item["last_error"]):
+        backoff = min(backoff + config.TIMEOUT_BACKOFF_STEP_SECONDS,
+                      config.PROBE_TIMEOUT_MAX_SECONDS - config.PROBE_TIMEOUT_SECONDS)
+    else:
+        backoff = 0.0
+    timeout = min(config.PROBE_TIMEOUT_SECONDS + backoff,
+                  config.PROBE_TIMEOUT_MAX_SECONDS)
+
+    ok, latency_ms, error = await prober.probe_tcp(item["host"], item["port"], timeout)
     prev_status = item["status"]
     fail_count = item["fail_count"]
     down_since: Optional[float] = item["down_since"]
@@ -78,28 +87,41 @@ async def _probe_item(item: Dict) -> None:
         last_down_at = item["last_down_at"]
         fail_count = 0
         new_down_since = None
+        # 退避收敛：仅当服务恢复到"明显快于基础超时"时才重置退避；
+        # 若成功但延迟仍接近/超过基础超时，保持当前退避，避免慢服务
+        # 在加码超时成功与基础超时失败之间反复横跳。
+        fast_recovery = (latency_ms is not None
+                         and latency_ms < config.PROBE_TIMEOUT_SECONDS * 1000 * 0.8)
+        new_backoff = 0.0 if fast_recovery else backoff
     else:
         new_status = "down"
         last_ok_at = item["last_ok_at"]
         last_down_at = time.time()
         fail_count = fail_count + 1
         new_down_since = down_since if down_since else last_down_at
+        new_backoff = backoff
 
-    # 首次探测（unknown）视为基线，只告警“从 up 掉到 down”或基线即 down 的情况
+    # 告警条件：状态从未知/up 翻转为 down，且连续失败达到阈值后才推送。
+    # 阈值未达时仅累计 fail_count（此时不算真正 DOWN，恢复也不通知）。
     baseline_down = prev_status == "unknown" and new_status == "down"
     transition_down = prev_status == "up" and new_status == "down"
+    is_down_transition = baseline_down or transition_down
+    alerting = is_down_transition and fail_count >= item["alert_threshold"]
     transition_up = prev_status == "down" and new_status == "up"
+    # 此前是否处于"已告警"状态（用探测前的累计值判断）
+    was_alerting = prev_status == "down" and item["fail_count"] >= item["alert_threshold"]
 
     db.record_probe(
         item_id, ok, latency_ms, error, new_status,
-        last_ok_at, last_down_at, new_down_since, fail_count,
+        last_ok_at, last_down_at, new_down_since, fail_count, new_backoff,
     )
     log.debug("probe #%s %s:%s -> %s (%s)", item_id, item["host"], item["port"],
               new_status, error or f"{latency_ms}ms")
 
-    if transition_down or baseline_down:
+    if alerting:
         await _notify_down(item, error, fail_count)
-    elif transition_up and item.get("down_since"):
+    elif transition_up and was_alerting and item.get("down_since"):
+        # 恢复通知：只对已推送过告警的项发，避免阈值内的抖动刷屏
         await _notify_recover(item, time.time() - item["down_since"])
 
 
@@ -109,7 +131,8 @@ async def _notify_down(item: Dict, error: Optional[str], fail_count: int) -> Non
         log.warning("item #%s DOWN 但未配置飞书 webhook，跳过推送", item["id"])
         return
     text = notifier.build_down_text(item["name"], item["host"], item["port"],
-                                    error, fail_count, time.time())
+                                    error, fail_count, time.time(),
+                                    item.get("alert_threshold", 1))
     sent, err = await notifier.send_text(url, secret, text)
     if sent:
         log.info("item #%s DOWN 告警已推送飞书", item["id"])

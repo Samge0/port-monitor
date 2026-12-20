@@ -39,6 +39,8 @@ def init() -> None:
                 last_error       TEXT,
                 last_checked_at  REAL,
                 fail_count       INTEGER NOT NULL DEFAULT 0,
+                alert_threshold  INTEGER NOT NULL DEFAULT 3,
+                timeout_backoff  REAL    NOT NULL DEFAULT 0,
                 created_at       REAL    NOT NULL,
                 updated_at       REAL    NOT NULL
             );
@@ -60,6 +62,15 @@ def init() -> None:
             );
             """
         )
+        # 旧库迁移：补齐告警阈值与超时退避列
+        existing_cols = {r["name"] for r in _conn.execute("PRAGMA table_info(monitor_items)")}
+        if "alert_threshold" not in existing_cols:
+            _conn.execute(
+                "ALTER TABLE monitor_items ADD COLUMN alert_threshold"
+                f" INTEGER NOT NULL DEFAULT {config.DEFAULT_ALERT_THRESHOLD}"
+            )
+        if "timeout_backoff" not in existing_cols:
+            _conn.execute("ALTER TABLE monitor_items ADD COLUMN timeout_backoff REAL NOT NULL DEFAULT 0")
         _conn.commit()
         # 飞书配置缺省行：优先用环境变量初始化
         row = _conn.execute("SELECT id FROM feishu_settings WHERE id = 1").fetchone()
@@ -92,6 +103,8 @@ def row_to_item(row: sqlite3.Row) -> Dict[str, Any]:
         "last_error": row["last_error"],
         "last_checked_at": row["last_checked_at"],
         "fail_count": row["fail_count"],
+        "alert_threshold": row["alert_threshold"],
+        "timeout_backoff": row["timeout_backoff"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
     }
@@ -107,14 +120,18 @@ def get_item(item_id: int) -> Optional[Dict[str, Any]]:
     return row_to_item(row) if row else None
 
 
-def create_item(name: str, host: str, port: int, interval: int, enabled: bool) -> Dict[str, Any]:
+def create_item(name: str, host: str, port: int, interval: int, enabled: bool,
+                alert_threshold: Optional[int] = None) -> Dict[str, Any]:
     now = _now()
+    if alert_threshold is None:
+        alert_threshold = config.DEFAULT_ALERT_THRESHOLD
     with _lock:
         cur = _conn.execute(
             "INSERT INTO monitor_items"
-            " (name, host, port, interval_seconds, enabled, created_at, updated_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (name, host, port, interval, int(enabled), now, now),
+            " (name, host, port, interval_seconds, enabled, alert_threshold,"
+            "  created_at, updated_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (name, host, port, interval, int(enabled), alert_threshold, now, now),
         )
         _conn.commit()
     return get_item(cur.lastrowid)
@@ -123,7 +140,7 @@ def create_item(name: str, host: str, port: int, interval: int, enabled: bool) -
 def update_item(item_id: int, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not fields:
         return get_item(item_id)
-    allowed = {"name", "host", "port", "interval_seconds", "enabled"}
+    allowed = {"name", "host", "port", "interval_seconds", "enabled", "alert_threshold"}
     cols, vals = [], []
     for key, value in fields.items():
         if key not in allowed:
@@ -152,16 +169,20 @@ def delete_item(item_id: int) -> bool:
 def record_probe(item_id: int, ok: bool, latency_ms: Optional[float],
                  error: Optional[str], new_status: str,
                  last_ok_at: Optional[float], last_down_at: Optional[float],
-                 down_since: Optional[float], fail_count: int) -> None:
-    """写一条探测结果：更新 item 状态 + 追加历史（超限裁剪）。"""
+                 down_since: Optional[float], fail_count: int,
+                 timeout_backoff: float) -> None:
+    """写一条探测结果：更新 item 状态 + 追加历史（超限裁剪）。
+
+    timeout_backoff：本次探测生效的超时追加量（秒），持久化供下次探测延续。
+    """
     now = time.time()
     with _lock:
         _conn.execute(
             "UPDATE monitor_items SET status = ?, last_latency_ms = ?, last_error = ?,"
             " last_ok_at = ?, last_down_at = ?, down_since = ?, fail_count = ?,"
-            " last_checked_at = ? WHERE id = ?",
+            " timeout_backoff = ?, last_checked_at = ? WHERE id = ?",
             (new_status, latency_ms, error, last_ok_at, last_down_at,
-             down_since, fail_count, now, item_id),
+             down_since, fail_count, timeout_backoff, now, item_id),
         )
         _conn.execute(
             "INSERT INTO probe_history (item_id, ts, ok, latency_ms, error)"

@@ -44,7 +44,8 @@ async def api_list_items() -> Dict[str, Any]:
 @app.post("/api/items")
 async def api_create_item(payload: ItemCreate) -> Dict[str, Any]:
     item = db.create_item(payload.name, payload.host, payload.port,
-                          payload.interval_seconds, payload.enabled)
+                          payload.interval_seconds, payload.enabled,
+                          payload.alert_threshold)
     return {"item": item}
 
 

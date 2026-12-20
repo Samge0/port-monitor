@@ -6,7 +6,7 @@
   <title>端口监控</title>
   <!-- 内联 SVG favicon：雷达/信号波纹，与端口监控主题一致，无额外请求 -->
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%233b82f6'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23fff'/%3E%3Cpath d='M18 46 A 22 22 0 0 1 14 32' stroke='%23bfdbfe' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3Cpath d='M46 46 A 22 22 0 0 0 50 32' stroke='%23bfdbfe' stroke-width='5' fill='none' stroke-linecap='round'/%3E%3Cpath d='M11 53 A 30 30 0 0 1 6 32' stroke='%2360a5fa' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3Cpath d='M53 53 A 30 30 0 0 0 58 32' stroke='%2360a5fa' stroke-width='4' fill='none' stroke-linecap='round'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="/static/style.css?v=2">
+  <link rel="stylesheet" href="/static/style.css?v=3">
 </head>
 <body>
   <header class="topbar">
@@ -39,7 +39,7 @@
             <th>状态</th>
             <th>延迟</th>
             <th>最近检测</th>
-            <th>连续失败</th>
+            <th>失败/阈值</th>
             <th class="col-actions">操作</th>
           </tr>
         </thead>
@@ -48,7 +48,7 @@
         </tbody>
       </table>
     </div>
-    <p class="hint">异常判定：探测失败立即标记 DOWN 并推送飞书；恢复时推送恢复通知。首次添加的监听项第一次探测即建立基线（若失败同样告警）。</p>
+    <p class="hint">异常判定：探测失败先累计连续失败次数，达到「告警阈值」（默认 3 次）才标记异常并推送飞书；恢复时推送恢复通知。连续超时的探测会自动逐次加大超时时间重试（最高 15s），减少临界超时误报。</p>
   </main>
 
   <!-- 新增/编辑监听项 -->
@@ -78,6 +78,11 @@
           <label>监听间隔（秒）<span class="req">*</span></label>
           <input id="f-interval" type="number" min="5" max="86400" value="30" required>
           <span class="field-hint">最小 5 秒</span>
+        </div>
+        <div class="form-row">
+          <label>告警阈值（连续失败次数）</label>
+          <input id="f-threshold" type="number" min="1" max="100" value="3" required>
+          <span class="field-hint">连续失败达到该次数才推送飞书告警；建议易超时接口设 2-3</span>
         </div>
         <div class="modal-foot">
           <button type="button" class="btn btn-ghost" data-close="modal-item">取消</button>
@@ -119,6 +124,6 @@
   </div>
 
   <div id="toast" class="toast" hidden></div>
-  <script src="/static/app.js?v=2"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

@@ -1,6 +1,8 @@
 """请求模型（Pydantic v2）。"""
 from pydantic import BaseModel, Field, field_validator
 
+from . import config
+
 
 def _strip(v: str) -> str:
     return v.strip()
@@ -11,6 +13,8 @@ class ItemCreate(BaseModel):
     host: str = Field(min_length=1, max_length=253, description="IP 或域名")
     port: int = Field(ge=1, le=65535)
     interval_seconds: int = Field(ge=5, le=86400, default=30)
+    alert_threshold: int = Field(ge=1, le=100, default=config.DEFAULT_ALERT_THRESHOLD,
+                                 description="连续失败多少次才告警")
     enabled: bool = True
 
     @field_validator("name", "host")
@@ -24,6 +28,7 @@ class ItemUpdate(BaseModel):
     host: str | None = Field(default=None, min_length=1, max_length=253)
     port: int | None = Field(default=None, ge=1, le=65535)
     interval_seconds: int | None = Field(default=None, ge=5, le=86400)
+    alert_threshold: int | None = Field(default=None, ge=1, le=100)
 
     @field_validator("name", "host")
     @classmethod

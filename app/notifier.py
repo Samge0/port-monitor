@@ -62,19 +62,22 @@ def _fmt_duration(seconds: float) -> str:
 
 
 def build_down_text(name: str, host: str, port: int, error: Optional[str],
-                    fail_count: int, ts: float) -> str:
+                    fail_count: int, ts: float, threshold: int = 1) -> str:
     lines = ["🔴 端口不可达告警", f"别名: {name}", f"目标: {host}:{port}"]
     if error:
         lines.append(f"错误: {error}")
-    lines.append(f"连续失败: {fail_count} 次")
+    lines.append(f"连续失败: {fail_count} 次 (阈值 {threshold})")
     lines.append(f"时间: {_fmt_ts(ts)}")
     return "\n".join(lines)
 
 
 def build_recover_text(name: str, host: str, port: int,
-                       down_seconds: Optional[float], ts: float) -> str:
+                       down_seconds: Optional[float], ts: float,
+                       recovered_without_alert: bool = False) -> str:
     lines = ["🟢 端口恢复通知", f"别名: {name}", f"目标: {host}:{port}"]
-    if down_seconds:
+    if recovered_without_alert:
+        lines.append("说明: 此前抖动未达到告警阈值，未发送过告警")
+    elif down_seconds:
         lines.append(f"中断时长: {_fmt_duration(down_seconds)}")
     lines.append(f"时间: {_fmt_ts(ts)}")
     return "\n".join(lines)

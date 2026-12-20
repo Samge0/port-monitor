@@ -45,7 +45,12 @@
   function statusBadge(item) {
     if (!item.enabled) return `<span class="badge paused">已暂停</span>`;
     if (item.status === "up") return `<span class="badge up">● 正常</span>`;
-    if (item.status === "down") return `<span class="badge down">● 异常</span>`;
+    if (item.status === "down") {
+      const below = (item.fail_count || 0) < item.alert_threshold;
+      return below
+        ? `<span class="badge warn">◐ 确认中 ${item.fail_count}/${item.alert_threshold}</span>`
+        : `<span class="badge down">● 异常</span>`;
+    }
     return `<span class="badge unknown">待检测</span>`;
   }
 
@@ -61,7 +66,6 @@
     $("#stat-up").textContent = up;
     $("#stat-down").textContent = down;
     $("#stat-paused").textContent = paused;
-
     if (!items.length) {
       tbody.innerHTML = `<tr><td colspan="8" class="empty">暂无监听项，点击右上角「新增监听」添加</td></tr>`;
       return;
@@ -72,6 +76,7 @@
         ? `<span class="mono ${it.last_latency_ms > 500 ? "lat-slow" : "lat-ok"}">${it.last_latency_ms} ms</span>`
         : `<span class="dim">—</span>`;
       const fails = it.enabled ? (it.fail_count || 0) : 0;
+      const below = fails < it.alert_threshold;
       const toggleLabel = it.enabled ? "暂停" : "恢复";
       return `<tr data-id="${it.id}">
         <td class="name-cell">${escapeHtml(it.name)}</td>
@@ -80,7 +85,7 @@
         <td>${statusBadge(it)}</td>
         <td>${lat}</td>
         <td class="dim mono">${fmtTs(it.last_checked_at)}</td>
-        <td>${fails ? `<span style="color:var(--bad)">${fails}</span>` : `<span class="dim">0</span>`}</td>
+        <td>${fails ? `<span style="color:${below ? "var(--warn)" : "var(--bad)"}">${fails}/${it.alert_threshold}</span>` : `<span class="dim">0/${it.alert_threshold}</span>`}</td>
         <td class="col-actions-cell">
           <button class="btn btn-sm" data-act="probe">立即检测</button>
           <button class="btn btn-sm" data-act="edit">编辑</button>
@@ -114,6 +119,7 @@
     $("#item-form").reset();
     $("#f-id").value = "";
     $("#f-interval").value = 30;
+    $("#f-threshold").value = 3;
     openModal("modal-item");
   });
 
@@ -125,6 +131,7 @@
       host: $("#f-host").value.trim(),
       port: Number($("#f-port").value),
       interval_seconds: Number($("#f-interval").value),
+      alert_threshold: Number($("#f-threshold").value),
     };
     try {
       if (id) {
@@ -180,6 +187,7 @@
       $("#f-host").value = item.host;
       $("#f-port").value = item.port;
       $("#f-interval").value = item.interval_seconds;
+      $("#f-threshold").value = item.alert_threshold;
       openModal("modal-item");
     }
   });
